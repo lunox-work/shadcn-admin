@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import { type ReactTable, type RowData } from '@tanstack/react-table'
 import {
   ChevronLeft,
@@ -27,8 +28,9 @@ export function DataTablePagination<TData extends RowData>({
 }: DataTablePaginationProps<TData>) {
   const { pageIndex, pageSize } = table.state.pagination
   const currentPage = pageIndex + 1
-  const totalPages = table.getPageCount()
+  const totalPages = Math.max(1, table.getPageCount())
   const pageNumbers = getPageNumbers(currentPage, totalPages)
+  const rowsPerPageId = useId()
 
   return (
     <div
@@ -50,10 +52,13 @@ export function DataTablePagination<TData extends RowData>({
               table.setPageSize(Number(value))
             }}
           >
-            <SelectTrigger className='h-8 w-17.5'>
+            <SelectTrigger
+              className='h-8 w-17.5'
+              aria-labelledby={rowsPerPageId}
+            >
               <SelectValue placeholder={pageSize} />
             </SelectTrigger>
-            <SelectContent side='top'>
+            <SelectContent position='popper' align='start' side='top'>
               {[10, 20, 30, 40, 50].map((pageSize) => (
                 <SelectItem key={pageSize} value={`${pageSize}`}>
                   {pageSize}
@@ -61,7 +66,9 @@ export function DataTablePagination<TData extends RowData>({
               ))}
             </SelectContent>
           </Select>
-          <p className='hidden text-sm font-medium sm:block'>Rows per page</p>
+          <p id={rowsPerPageId} className='hidden text-sm font-medium sm:block'>
+            Rows per page
+          </p>
         </div>
       </div>
 
@@ -99,8 +106,8 @@ export function DataTablePagination<TData extends RowData>({
                   variant={currentPage === pageNumber ? 'default' : 'outline'}
                   className='h-8 min-w-8 px-2'
                   onClick={() => table.setPageIndex((pageNumber as number) - 1)}
+                  aria-label={`Go to page ${pageNumber}`}
                 >
-                  <span className='sr-only'>Go to page {pageNumber}</span>
                   {pageNumber}
                 </Button>
               )}

@@ -110,10 +110,10 @@ export function Apps() {
               onChange={handleSearch}
             />
             <Select value={appType} onValueChange={handleTypeChange}>
-              <SelectTrigger className='w-36'>
+              <SelectTrigger className='w-36' aria-label='Filter by app type'>
                 <SelectValue>{appText.get(appType)}</SelectValue>
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent position='popper' align='start'>
                 <SelectItem value='all'>All Apps</SelectItem>
                 <SelectItem value='connected'>Connected</SelectItem>
                 <SelectItem value='notConnected'>Not Connected</SelectItem>
@@ -122,12 +122,12 @@ export function Apps() {
           </div>
 
           <Select value={sort} onValueChange={handleSortChange}>
-            <SelectTrigger className='w-16'>
+            <SelectTrigger className='w-16' aria-label='Sort apps'>
               <SelectValue>
                 <SlidersHorizontal size={18} />
               </SelectValue>
             </SelectTrigger>
-            <SelectContent align='end'>
+            <SelectContent position='popper' align='end'>
               <SelectItem value='asc'>
                 <div className='flex items-center gap-4'>
                   <ArrowUpAZ size={16} />

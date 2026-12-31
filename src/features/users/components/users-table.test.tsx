@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { render } from 'vitest-browser-react'
 import { page, userEvent } from 'vitest/browser'
 import { type NavigateFn } from '@/hooks/use-table-url-state'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { type User } from '../data/schema'
 import { UsersProvider } from './users-provider'
 import { UsersTable } from './users-table'
@@ -64,10 +65,46 @@ function Harness({
     setSearch((prev) => resolveSearch(prev, opts.search))
 
   return (
-    <UsersProvider>
-      <UsersTable data={data} search={search} navigate={navigate} />
-      <output data-testid='search'>{JSON.stringify(search)}</output>
-    </UsersProvider>
+    <TooltipProvider>
+      <UsersProvider>
+        <UsersTable data={data} search={search} navigate={navigate} />
+        <output data-testid='search'>{JSON.stringify(search)}</output>
+      </UsersProvider>
+    </TooltipProvider>
+  )
+}
+
+// Keeps a browser-like history, so a test can go Back and Forward.
+function HistoryHarness({
+  data,
+  initialSearch = {},
+}: {
+  data: User[]
+  initialSearch?: Record<string, unknown>
+}) {
+  const [history, setHistory] = useState({ entries: [initialSearch], index: 0 })
+  const search = history.entries[history.index]
+  const navigate: NavigateFn = (opts) =>
+    setHistory((h) => {
+      const next = resolveSearch(h.entries[h.index], opts.search)
+      const kept = h.entries.slice(0, opts.replace ? h.index : h.index + 1)
+      return { entries: [...kept, next], index: kept.length }
+    })
+  const go = (delta: number) =>
+    setHistory((h) => ({
+      ...h,
+      index: Math.min(Math.max(h.index + delta, 0), h.entries.length - 1),
+    }))
+
+  return (
+    <TooltipProvider>
+      <UsersProvider>
+        <UsersTable data={data} search={search} navigate={navigate} />
+        <button onClick={() => go(-1)}>History back</button>
+        <button onClick={() => go(1)}>History forward</button>
+        <output data-testid='search'>{JSON.stringify(search)}</output>
+      </UsersProvider>
+    </TooltipProvider>
   )
 }
 
@@ -79,7 +116,9 @@ async function sortBy(header: string, direction: 'Asc' | 'Desc') {
 }
 
 async function toggleFacet(filter: string, option: string) {
-  await userEvent.click(page.getByRole('button', { name: filter }).first())
+  await userEvent.click(
+    page.getByRole('button', { name: filter, exact: false }).first()
+  )
   await userEvent.click(
     page.getByRole('option', { name: new RegExp(`^${option}`) })
   )
@@ -244,6 +283,54 @@ describe('UsersTable', () => {
         .toEqual(['carol'])
     })
 
+    it('ignores spaces before and after the username filter', async () => {
+      const { container } = await render(<Harness data={buildUsers(5)} />)
+      const searchInput = page.getByPlaceholder('Filter users...')
+
+      await userEvent.fill(searchInput, 'bob ')
+      await expect
+        .poll(() => getColumnTexts(container, 'Username'))
+        .toEqual(['bob10', 'bob2'])
+      await expect.element(searchInput).toHaveValue('bob ')
+
+      await userEvent.fill(searchInput, ' car')
+      await expect
+        .poll(() => getColumnTexts(container, 'Username'))
+        .toEqual(['carol'])
+    })
+
+    it('ignores spaces around a username filter that comes from the URL', async () => {
+      const { container } = await render(
+        <Harness data={buildUsers(5)} initialSearch={{ username: 'bob ' }} />
+      )
+
+      await expect
+        .poll(() => getColumnTexts(container, 'Username'))
+        .toEqual(['bob10', 'bob2'])
+    })
+
+    it('shows every row and no reset button when the filter is only spaces', async () => {
+      const { container } = await render(<Harness data={buildUsers(5)} />)
+      const searchInput = page.getByPlaceholder('Filter users...')
+
+      await userEvent.fill(searchInput, 'bob')
+      await expect
+        .poll(() => getColumnTexts(container, 'Username'))
+        .toHaveLength(2)
+      await expect
+        .element(page.getByRole('button', { name: 'Reset' }))
+        .toBeVisible()
+
+      await userEvent.fill(searchInput, '  ')
+      await expect
+        .poll(() => getColumnTexts(container, 'Username'))
+        .toHaveLength(5)
+      await expect.element(page.getByTestId('search')).toHaveTextContent('{}')
+      await expect
+        .element(page.getByRole('button', { name: 'Reset' }))
+        .not.toBeInTheDocument()
+    })
+
     it('filters by status and by role, alone and together', async () => {
       const { container } = await render(<Harness data={buildUsers(8)} />)
 
@@ -353,7 +440,9 @@ describe('UsersTable', () => {
       await expect.element(page.getByText('Page 1 of 3').first()).toBeVisible()
       await expect.element(page.getByTestId('search')).toHaveTextContent('{}')
 
-      await userEvent.click(page.getByRole('button', { name: 'Go to page 3' }))
+      await userEvent.click(
+        page.getByRole('button', { name: 'Go to page 3', exact: false })
+      )
       await expect.element(page.getByText('Page 3 of 3').first()).toBeVisible()
     })
 
@@ -385,6 +474,30 @@ describe('UsersTable', () => {
       await expect
         .poll(() => getColumnTexts(container, 'Username')?.[0])
         .toBe('user21')
+    })
+
+    it('keeps the page and the filters in step with Back and Forward', async () => {
+      await render(
+        <HistoryHarness data={buildUsers(25)} initialSearch={{ page: 2 }} />
+      )
+      await expect.element(page.getByText('Page 2 of 3').first()).toBeVisible()
+
+      await toggleFacet('Status', 'Active')
+      await expect.element(page.getByText('Page 1 of 1').first()).toBeVisible()
+
+      await userEvent.click(page.getByRole('button', { name: 'History back' }))
+      await expect.element(page.getByText('Page 2 of 3').first()).toBeVisible()
+      await expect
+        .element(page.getByTestId('search'))
+        .toHaveTextContent('{"page":2}')
+
+      await userEvent.click(
+        page.getByRole('button', { name: 'History forward' })
+      )
+      await expect
+        .element(page.getByTestId('search'))
+        .toHaveTextContent('{"status":["active"]}')
+      await expect.element(page.getByText('Page 1 of 1').first()).toBeVisible()
     })
 
     it('falls back to the first page when the URL page is out of range', async () => {

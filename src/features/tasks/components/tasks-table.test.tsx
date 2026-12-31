@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render } from 'vitest-browser-react'
 import { page, userEvent } from 'vitest/browser'
 import { type NavigateFn } from '@/hooks/use-table-url-state'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { type Task } from '../data/schema'
 import { TasksProvider } from './tasks-provider'
 import { TasksTable } from './tasks-table'
@@ -79,9 +80,11 @@ function buildTasks(count: number): Task[] {
 
 async function renderTable(data: Task[] = TASKS) {
   return await render(
-    <TasksProvider>
-      <TasksTable data={data} />
-    </TasksProvider>
+    <TooltipProvider>
+      <TasksProvider>
+        <TasksTable data={data} />
+      </TasksProvider>
+    </TooltipProvider>
   )
 }
 
@@ -93,7 +96,9 @@ async function sortBy(header: string, direction: 'Asc' | 'Desc') {
 }
 
 async function toggleFacet(filter: string, option: string) {
-  await userEvent.click(page.getByRole('button', { name: filter }).first())
+  await userEvent.click(
+    page.getByRole('button', { name: filter, exact: false }).first()
+  )
   await userEvent.click(
     page.getByRole('option', { name: new RegExp(`^${option}`) })
   )
@@ -281,6 +286,55 @@ describe('TasksTable', () => {
         .toEqual(['build docs'])
     })
 
+    it('ignores spaces before and after the search text', async () => {
+      const { container } = await renderTable()
+      const searchInput = page.getByPlaceholder('Filter by title or ID...')
+
+      await userEvent.fill(searchInput, 'docs ')
+      await expect
+        .poll(() => getColumnTexts(container, 'Title'))
+        .toEqual(['build docs'])
+      await expect.element(searchInput).toHaveValue('docs ')
+      expect(router.getSearch()).toEqual({ filter: 'docs' })
+
+      await userEvent.fill(searchInput, ' task-2')
+      await expect
+        .poll(() => getColumnTexts(container, 'Title'))
+        .toEqual(['Zip logs'])
+    })
+
+    it('shows every row and no reset button when the search is only spaces', async () => {
+      const data: Task[] = [
+        ...TASKS,
+        {
+          id: 'TASK-4000',
+          title: 'Refactor',
+          status: 'todo',
+          label: 'none',
+          priority: 'low',
+        },
+      ]
+      const { container } = await renderTable(data)
+      const searchInput = page.getByPlaceholder('Filter by title or ID...')
+
+      await userEvent.fill(searchInput, 'fix')
+      await expect
+        .poll(() => getColumnTexts(container, 'Title'))
+        .toHaveLength(2)
+      await expect
+        .element(page.getByRole('button', { name: 'Reset' }))
+        .toBeVisible()
+
+      await userEvent.fill(searchInput, '  ')
+      await expect
+        .poll(() => getColumnTexts(container, 'Title'))
+        .toHaveLength(6)
+      expect(router.getSearch()).toEqual({})
+      await expect
+        .element(page.getByRole('button', { name: 'Reset' }))
+        .not.toBeInTheDocument()
+    })
+
     it('filters by status and by priority, alone and together', async () => {
       const { container } = await renderTable()
 
@@ -327,7 +381,7 @@ describe('TasksTable', () => {
         .toHaveTextContent('Done1')
       await expect
         .element(page.getByRole('option', { name: /^In Progress/ }))
-        .toHaveTextContent(/^In Progress$/)
+        .toMatchTextContent(/^In Progress$/)
     })
 
     it('clears the search and the filters with the reset button', async () => {
@@ -405,6 +459,24 @@ describe('TasksTable', () => {
         'task 1'
       )
       await expect.element(page.getByText('Page 1 of 2').first()).toBeVisible()
+    })
+
+    it('keeps the page when the URL goes back to a paged search', async () => {
+      router.setSearch({ page: 2 })
+      await renderTable(buildTasks(25))
+
+      await userEvent.fill(
+        page.getByPlaceholder('Filter by title or ID...'),
+        'task 1'
+      )
+      await expect.element(page.getByText('Page 1 of 2').first()).toBeVisible()
+
+      router.setSearch({ page: 2 })
+      await expect.element(page.getByText('Page 2 of 3').first()).toBeVisible()
+      await expect
+        .element(page.getByPlaceholder('Filter by title or ID...'))
+        .toHaveValue('')
+      expect(router.getSearch()).toEqual({ page: 2 })
     })
   })
 
